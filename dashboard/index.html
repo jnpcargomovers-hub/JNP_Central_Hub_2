@@ -307,7 +307,7 @@
     try {
       const [dash, snap] = await Promise.all([JNP.call('dash', { from: want.from, to: want.to, fresh: fresh === true }), JNP.boardSnapshot(fresh === true).catch(() => null)]);
       if (my !== loadSeq) return;                                                   // an older answer arriving late is thrown away
-      RAW = dash; M = model(RAW); applyBoard(M, snap); window.__M = () => M;
+      RAW = dash; M = model(RAW); applyBoard(M, snap); window.__M = () => M; window.__timing = dash._timing || null;   // 30 Nov: per-section load ms (for tuning)
       if (allowed().indexOf(tab) < 0) tab = ['overview', 'fleet', 'trips', 'explore', 'finance'].find(x => allowed().indexOf(x) >= 0) || 'explore';
       drawNav(); render();
     }
