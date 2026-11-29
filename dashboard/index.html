@@ -288,7 +288,7 @@
   ['change', 'input', 'blur'].forEach(ev => { $('from').addEventListener(ev, onDate); $('to').addEventListener(ev, onDate); });
   $('fLoadSel').onchange = () => { fLoad = $('fLoadSel').value; render(); };
 
-  const TABS = [{ id: 'finance', i: '💰', label: 'Financial' }, { id: 'overview', i: '📊', label: 'Operations' }, { id: 'explore', i: '🔎', label: 'Explore' }, { id: 'trips', i: '🚚', label: 'Trips' }, { id: 'fleet', i: '🔧', label: 'Fleet' }, { id: 'loading', i: '⏱️', label: 'Loading' }, { id: 'diesel', i: '⛽', label: 'Diesel' }];
+  const TABS = [{ id: 'finance', i: '💰', label: 'Financial' }, { id: 'overview', i: '📊', label: 'Operations' }, { id: 'explore', i: '🔎', label: 'Explore' }, { id: 'trips', i: '🚚', label: 'Trips' }, { id: 'fleet', i: '🔧', label: 'R&M' }, { id: 'loading', i: '⏱️', label: 'Loading' }, { id: 'diesel', i: '⛽', label: 'Diesel' }];
   let tab = JNP.param('tab') || 'overview', RAW = null, M = null, drillKey = '', fsSel = '';
   if (!TABS.some(t => t.id === tab)) tab = 'overview';
   const allowed = () => (RAW && RAW.sections) || TABS.map(t => t.id);
@@ -324,7 +324,9 @@
     const capNum = v => { const m = String(v === null || v === undefined ? '' : v).match(/\d+(\.\d+)?/); return m ? Number(m[0]) : ''; };
     R.trucks.forEach(t => { t.no = JNP.normTruck(t.no); t.cap = capNum(t.cap); });
     const truckM = {}; R.trucks.forEach(t => truckM[t.no] = t);
-    const archivedSet = new Set((R.archived || []).map(n => JNP.normTruck(n)));   // 26 Nov: long-term off-road trucks marked Archived in Truck_Master — out of every report
+    // 26 Nov: long-term off-road trucks marked Archived in Truck_Master — out of every report. 29 Nov: now objects {no,cap,own,vstatus,...} for the R&M off-road list (strings still accepted).
+    const archivedList = (R.archived || []).map(a => typeof a === 'string' ? { no: a } : a).map(a => Object.assign({}, a, { no: JNP.normTruck(a.no) }));
+    const archivedSet = new Set(archivedList.map(a => a.no));
     const lrDig = v => String(v === null || v === undefined ? '' : v).replace(/\D/g, '');
     const last4 = {}; R.trucks.forEach(t => { const k = t.no.slice(-4); last4[k] = last4[k] === undefined ? t.no : null; });   // null = ambiguous
     const fixNo = no => { no = JNP.normTruck(no); if (!no || truckM[no]) return no; const k = no.slice(-4); return /^\d{4}$/.test(k) && last4[k] ? last4[k] : no; };
@@ -378,7 +380,7 @@
     // The loader entry only ADDS driver / diesel / advance / km to its DI; a portal DI with no loader entry still counts (MT + freight from the portal).
     const loaderByDI = {}, loaderByLR = {};
     all.forEach(x => { if (x.di) (loaderByDI[x.di] = loaderByDI[x.di] || []).push(x); const k = lrDig(x.lr) + '|' + x.truck; if (lrDig(x.lr)) (loaderByLR[k] = loaderByLR[k] || []).push(x); });
-    const dispatch = rows(R.dispatch).map(d => ({ di: String(d.DI === undefined ? '' : d.DI).replace(/\.0+$/, ''), lr: d.LR, truck: JNP.normTruck(d.Truck), pgi: D(d.PGI), qty: n0(d.Qty), dest: d.Dest, party: d.Party, segment: d.Segment, grade: d.Grade, epod: d.EPOD === 'Y', freight: n0(d.Freight) }))
+    const dispatch = rows(R.dispatch).map(d => ({ di: String(d.DI === undefined ? '' : d.DI).replace(/\.0+$/, ''), lr: d.LR, truck: JNP.normTruck(d.Truck), pgi: D(d.PGI), qty: n0(d.Qty), dest: d.Dest, party: d.Party, segment: d.Segment, grade: d.Grade, epod: d.EPOD === 'Y', freight: n0(d.Freight), epodAt: d.EPODAt ? D(d.EPODAt) : null, recd: n0(d.Recd), pkm: n0(d.KM) }))
       .filter(d => d.truck && !archivedSet.has(d.truck) && d.pgi && !isNaN(d.pgi));
     const portalDISet = new Set(dispatch.map(d => d.di).filter(Boolean)), portalLRSet = new Set(dispatch.map(d => lrDig(d.lr) + '|' + d.truck));
     const claimed = new Set();
@@ -391,10 +393,16 @@
       return { lr: d.lr, di: d.di, truck: d.truck, driver: L ? L.driver : '', dest: d.dest || (L ? L.dest : ''), party: d.party, consignee: L ? L.consignee : d.party,
         cls: classOf(t.cap), cap: n0(t.cap), load: /BULK/i.test(cargo) ? 'BULK' : 'BAG', own: !t.no || /MARKET|HIRE|ATTACH/i.test(t.own || '') ? 'MARKET' : 'OWN',
         mt: d.qty, bookMt: n0(t.cap) || d.qty, act: d.qty, portal: true, mtEst: false, onPortal: true, dday: iso(d.pgi), pgi: d.pgi, day: L ? L.day : iso(d.pgi), at: L ? L.at : d.pgi, epod: d.epod,
+        epodAt: d.epodAt && !isNaN(d.epodAt) ? d.epodAt : null, recd: d.recd, pkm: d.pkm, short: d.recd && d.qty ? Math.max(0, Math.round((d.qty - d.recd) * 1000)) : 0, rotTat: NaN,
         rev: rev, orderRev: rev, frPortal: !!d.freight, revOk: !!d.freight, badFr: false, diesel: diesel, dCost: dCost, defCost: defCost, adv: adv, gp: rev - dCost - defCost - adv,
         km0: L ? L.km0 : 0, km: L ? L.km : NaN, rot: L ? L.rot : NaN, tat: L ? L.tat : NaN, busy: L ? L.busy : 0, truckIdle: L ? L.truckIdle : NaN, unload: L ? L.unload : null,
         shortKg: L ? L.shortKg : 0, targetTat: L ? L.targetTat : '', dRate: L ? L.dRate : 0, noDRate: false, dEst: false, loaderMiss: !L };
     });
+    // 29 Nov (step 2): Rotation TAT per trip from the DISPATCH report only — PGI of a load → PGI of the same truck's next load.
+    // First load in the window has no prior load here, so it shows "—" (the house rule: a gap is stated, never estimated).
+    const byTruckPgi = {}; trips.forEach(t => { if (t.pgi && !isNaN(t.pgi)) (byTruckPgi[t.truck] = byTruckPgi[t.truck] || []).push(t); });
+    Object.keys(byTruckPgi).forEach(k => { const a = byTruckPgi[k].sort((p, q) => p.pgi - q.pgi);
+      for (let i = 1; i < a.length; i++) a[i].rotTat = hrs(a[i - 1].pgi, a[i].pgi); });
     // loader entries the portal has NOT confirmed yet (loaded, waiting for the DI) — shown apart, never counted in trips / MT / revenue
     all.forEach(x => { x.dday = x.pgi && !isNaN(x.pgi) ? iso(x.pgi) : x.day; x.onPortal = portalDISet.has(x.di) || portalLRSet.has(lrDig(x.lr) + '|' + x.truck); });
     const notOnPortal = all.filter(x => !x.onPortal && x.day >= R.from && x.day <= R.to);
@@ -467,7 +475,9 @@
       x.loadMt = x.act || (j && n0(j.Qty_MT)) || x.mt; x.orderRev = x.frPortal ? x.rev : x.rate * x.bookMt; });
     const portalInfo = { lastPgi: all.reduce((m, x) => x.pgi && (!m || x.pgi > m) ? x.pgi : m, null), lastSync: all.reduce((m, x) => x.synced && !isNaN(x.synced) && (!m || x.synced > m) ? x.synced : m, null) };
     const mktActive = market.filter(t => ['wl', 'load', 'unl', 'ret'].indexOf((status[t.no] || {}).st) >= 0);
-    return { R, from, to, end, days, portalInfo, truckM, destM, trips, all, byTruck, byDriver, lastTrip, fleet, market, mktActive, jr, bds, mnt, tex, tyr, opsExp: rows(R.opsExp), hand: rows(R.handover), status, asOf, isNow, liveEst, rotDest, rotAll, rotFor, extraAmt, rateAt, notOnPortal, orders };
+    const insp = rows(R.inspections).map(r => Object.assign(r, { truck: JNP.normTruck(r.Truck_No), at: D(r.Created_At), cls: classOf((truckM[JNP.normTruck(r.Truck_No)] || {}).cap) }));
+    const tyreM = rows(R.tyreMaster).map(r => Object.assign(r, { truck: JNP.normTruck(r.Current_Truck) }));
+    return { R, from, to, end, days, portalInfo, truckM, destM, trips, all, byTruck, byDriver, lastTrip, fleet, market, mktActive, jr, bds, mnt, tex, tyr, insp, tyreM, archivedList, nonTruck: rows(R.nonTruckExp), opsExp: rows(R.opsExp), hand: rows(R.handover), status, asOf, isNow, liveEst, rotDest, rotAll, rotFor, extraAmt, rateAt, notOnPortal, orders };
   }
 
   /** RIGHT NOW comes from the Truck Status board — the very rows the board and its status image use, so the numbers are identical.
@@ -501,6 +511,7 @@
     return { trips: list.length, mt: sum(list, x => x.mt), rev: sum(list, x => x.rev), notPortal: np.length, notPortalMt: sum(np, x => x.mt), diesel: sum(list, x => x.diesel), dieselTrips: withD.length,
       gp: sum(list, x => x.gp), dCost: sum(list, x => x.dCost), defCost: sum(list, x => x.defCost), adv: sum(list, x => x.adv), noDRate: list.filter(x => x.noDRate).length, dEst: list.filter(x => x.dEst).length,
       cap: sum(list, x => x.cap), km: sum(km, x => x.km), kmDiesel: sum(km, x => x.diesel), rot: avg(list.map(x => x.rot).filter(v => !isNaN(v))),
+      rotT: avg(list.map(x => x.rotTat).filter(v => !isNaN(v) && v >= 0 && v < 30 * 24)), delivered: list.filter(x => x.epod).length, gpsKm: sum(list, x => x.pkm || 0), gpsN: list.filter(x => x.pkm > 0).length, shortP: sum(list, x => x.short || 0),
       tat: avg(list.map(x => x.tat).filter(v => !isNaN(v) && v >= 0 && v < 240)), short: sum(list, x => x.shortKg), est: list.filter(x => x.mtEst).length, portal: list.filter(x => x.portal).length,
       onTime: (() => { const z = list.filter(x => !isNaN(x.tat) && x.targetTat); return z.length ? z.filter(x => x.tat <= x.targetTat).length / z.length : NaN; })(),
       busy: sum(list, x => x.busy) / 24, idle: avg(list.map(x => x.truckIdle).filter(v => !isNaN(v) && v >= 0 && v < 15 * 24)) };
@@ -509,7 +520,7 @@
 
   // ---------- table component (sortable, optional row click)
   const TBL = {};
-  const MONEY_COLS = ['rev', 'rate', 'rpl', 'spend', 'adv', 'jobs', 'exp', 'tyres', 'total', 'budget', 'debit', 'amt', 'Repair_Cost'];
+  const MONEY_COLS = ['rev', 'rate', 'rpl', 'spend', 'adv', 'jobs', 'exp', 'tyres', 'total', 'budget', 'debit', 'amt', 'Repair_Cost', 'Cost_Per_KM'];
   const $m = html => MONEY() ? html : '';
   function table(id, cols, data, opt) {
     if (!MONEY()) cols = cols.filter(c => MONEY_COLS.indexOf(c.k) < 0);
@@ -728,7 +739,8 @@
     diesel: { l: 'Diesel (litres)', f: g => g.diesel, t: v => fmt(v) + ' L', add: 1 },
     km: { l: 'KM run', f: g => g.km, t: v => fmt(v) + ' km', add: 1 },
     kmpl: { l: 'KM per litre', f: g => g.kmDiesel ? g.km / g.kmDiesel : NaN, t: v => fmt(v, 2) },
-    rot: { l: 'Rotation (loading to loading)', low: 1, f: g => g.rot / 24, t: v => fmt(v, 1) + ' d' },
+    rot: { l: 'Rotation TAT (loading to loading)', low: 1, f: g => (isNaN(g.rotT) ? g.rot : g.rotT) / 24, t: v => fmt(v, 1) + ' d' },
+    gpskm: { l: 'Avg GPS KM (one way)', f: g => g.gpsN ? g.gpsKm / g.gpsN : NaN, t: v => fmt(v, 0) + ' km' },
     tat: { l: 'Delivery time', low: 1, f: g => g.tat, t: v => fmt(v, 0) + ' h' },
     idle: { l: 'Idle after unloading', low: 1, f: g => g.idle, t: v => fmt(v, 0) + ' h' },
     onTime: { l: 'On-time delivery', f: g => g.onTime, t: pct },
@@ -876,7 +888,7 @@
   function financeTab(T) {
     if (!MONEY()) return '<div class="card muted">Financial figures are for the MD and Directors only.</div>';
     const dates = []; for (let d = new Date(M.from); d <= M.to; d = new Date(d.getTime() + 864e5)) dates.push(iso(d));
-    return revenueBlock(T, dates) + (T.length ? '<details class="dsl card" open><summary>⛽ Diesel & ₹ per litre</summary>' + diesel(T) + '</details>' : '');
+    return revenueBlock(T, dates) + expensesBlock(T) + (T.length ? '<details class="dsl card" open><summary>⛽ Diesel & ₹ per litre</summary>' + diesel(T) + '</details>' : '');
   }
   // small donut with the total in the middle and a legend underneath
   function donutMini(title, parts, centre) {
@@ -988,8 +1000,8 @@
       bookDispCard() +
       '<div class="kwrap"><div class="khead"><b>Headline numbers</b><button type="button" class="shr" data-s="kp0">📲 Share</button></div><div class="kpis" id="kp">' +
       kpi('Fleet utilisation', pct(u.u), u.trips + ' of ' + fmt(u.target, 0) + ' expected trips', 'var(--navy)') +
-      kpi('Avg rotation', dd(a.rot), 'loading → next loading', 'var(--blue)') +
-      kpi('Delivery TAT', h1(a.tat), 'on time ' + pct(a.onTime), 'var(--blue)') +
+      kpi('Rotation TAT', isNaN(a.rotT) ? dd(a.rot) : dd(a.rotT), 'loading → next loading · portal PGI', 'var(--blue)') +
+      kpi('Delivered (ePOD)', a.delivered + ' of ' + a.trips, pct(a.trips ? a.delivered / a.trips : NaN) + ' confirmed' + (a.shortP > 0 ? ' · short ' + fmt(a.shortP, 1) + ' MT' : ''), 'var(--blue)') +
       kpi('Off road now', lo.n + ' trucks', fmt(lo.days, 0) + ' truck-days lost so far (live)', 'var(--red)') +
       kpi('Breakdown downtime', fmt(downH, 0) + ' h', bds.length + ' breakdowns in these dates · uptime ' + pct(fleet.length ? 1 - downH / (fleet.length * M.days * 24) : NaN), 'var(--red)') +
       kpi('No-driver days', fmt(sum(offDrv, b => b.inHrs) / 24, 1), offDrv.length + ' trucks off road for want of a driver', 'var(--red)') +
@@ -1244,6 +1256,30 @@
   }
 
   // ---------- Gross profit = Revenue − Diesel ₹ − DEF ₹ − Trip advance − Extra diesel ₹ (management only)
+  // 29 Nov (step 5): Financial — truck vs non-truck expenses. Truck = diesel + DEF + advance + R&M (jobs/expenses/tyres) + extra diesel. Non-truck = admin/office reimbursements. (Billing tracking stays in the store, not in reports.)
+  function expensesBlock(T) {
+    const a = agg(T), keepM = m => keepTruck(m.Truck_No);
+    const dieselC = a.dCost, defC = a.defCost, advC = a.adv;
+    const xd = rows(RAW.extraDiesel).filter(x => keepTruck(JNP.normTruck(x.Truck_No))), xdAmt = sum(xd, x => M.extraAmt(x));
+    const jobs = sum(M.mnt.filter(keepM), m => n0(m.Total_Cost)), texp = sum(M.tex.filter(keepM), m => n0(m.Amount)), tyres = sum(M.tyr.filter(keepM), m => n0(m.Cost));
+    const rm = jobs + texp + tyres;
+    const truckTotal = dieselC + defC + advC + xdAmt + rm;
+    const nonTruck = (M.nonTruck || []).filter(x => n0(x.Amount));
+    const nonHeads = {}; nonTruck.forEach(x => { const k = x.Category || 'Admin'; nonHeads[k] = (nonHeads[k] || 0) + n0(x.Amount); });
+    const nonTotal = sum(nonTruck, x => n0(x.Amount));
+    const truckRows = [{ h: 'Diesel', v: dieselC }, { h: 'DEF', v: defC }, { h: 'Advance', v: advC }, { h: 'Extra diesel', v: xdAmt }, { h: 'R&M job cards', v: jobs }, { h: 'R&M truck expenses', v: texp }, { h: 'Tyres', v: tyres }].filter(r => r.v);
+    SHARE.kpEx = { title: 'Expenses', fn: 'kpis' };
+    return '<div class="kwrap"><div class="khead"><b>Expenses · truck vs non-truck</b><button type="button" class="shr" data-s="kpEx">📲 Share</button></div><div class="kpis">' +
+      kpi('Truck expenses', inr(truckTotal), 'diesel, DEF, advance, R&M, tyres', 'var(--red)') +
+      kpi('Non-truck (admin)', inr(nonTotal), nonTruck.length + ' office / admin claims', 'var(--s4)') +
+      kpi('Total expenses', inr(truckTotal + nonTotal), 'truck ' + pct(truckTotal + nonTotal ? truckTotal / (truckTotal + nonTotal) : NaN) + ' of spend', 'var(--navy)') + '</div></div>' +
+      '<div class="cgrid">' +
+      sec('Expense split', 'truck vs non-truck', split([{ label: 'Truck', value: truckTotal, color: 'var(--red)', text: inr(truckTotal) }, { label: 'Non-truck (admin)', value: nonTotal, color: 'var(--s4)', text: inr(nonTotal) }])) +
+      sec('Truck expenses by head', '', hbar(truckRows.map(r => ({ label: r.h, value: r.v, color: 'var(--red)', text: inr(r.v) })), { top: 8 }) +
+        (Object.keys(nonHeads).length ? '<div class="muted2" style="margin:12px 0 4px">Non-truck (admin) by category</div>' + hbar(Object.keys(nonHeads).map(h => ({ label: h, value: nonHeads[h], color: 'var(--s4)', text: inr(nonHeads[h]) })), { top: 6 }) : '')) +
+      '</div>' +
+      (nonTruck.length ? sec('Admin / non-truck claims', 'approved office expenses in these dates', tv('Table view', table('tNte', [{ k: 'Created_At', t: 'Date', f: v => JNP.dmy(String(v).replace('T', ' ')) }, { k: 'Employee', t: 'Employee' }, { k: 'Category', t: 'Category' }, { k: 'Head', t: 'Type' }, { k: 'Amount', t: 'Amount', num: 1, f: v => inr(n0(v)) }], nonTruck, { sort: 'Created_At' }))) : '');
+  }
   function gpBlock(T) {
     const a = agg(T), xd = rows(RAW.extraDiesel).filter(x => keepTruck(JNP.normTruck(x.Truck_No))), xdAmt = sum(xd, x => M.extraAmt(x));
     const gp = a.gp - xdAmt, nT = new Set(T.map(x => x.truck)).size;
@@ -1375,7 +1411,7 @@
   function tripsView(T) {
     const q = (window.__tq || '').toUpperCase();
     const data = T.filter(x => !q || [x.lr, x.truck, x.driver, x.dest, x.consignee].join(' ').toUpperCase().indexOf(q) >= 0)
-      .map(x => Object.assign({}, x, { date: x.day, tatv: x.tat }));
+      .map(x => Object.assign({}, x, { date: x.day, tatv: x.tat, rotv: x.rotTat }));
     const a = agg(data);
     const destSum = {}; data.forEach(x => { const d = destSum[x.dest] = destSum[x.dest] || { dest: x.dest, trips: 0, mt: 0, rev: 0, trucks: new Set() }; d.trips++; d.mt += x.mt; d.rev += x.rev; d.trucks.add(x.truck); });
     const ds = Object.values(destSum).map(d => Object.assign(d, { tcount: d.trucks.size }));
@@ -1389,12 +1425,21 @@
       sec('Trip log', a.trips + ' trips · tap a heading to sort', '<details class="tv" open><summary>Show trips</summary>' +
         table('tTrips', [{ k: 'date', t: 'Date', f: v => JNP.dmy(v) }, { k: 'lr', t: 'LR' }, { k: 'truck', t: 'Truck' }, { k: 'dest', t: 'Destination' }, { k: 'driver', t: 'Driver' }, { k: 'cls', t: 'Class', f: v => clsTag(v) }, { k: 'load', t: 'Load', f: v => v === 'BULK' ? 'Bulk' : 'Bag' },
           { k: 'consignee', t: 'Party' }, { k: 'mt', t: 'MT', num: 1, f: (v, r) => fmt(v, 2) + (r.mtEst ? '<span class="flag est">est</span>' : '') },
-          { k: 'rate', t: 'Rate', num: 1 }, { k: 'rev', t: 'Revenue', num: 1, f: inr }, { k: 'diesel', t: 'Diesel L', num: 1 }, { k: 'tatv', t: 'Delivery TAT', num: 1, f: (v, r) => isNaN(v) ? '<span class="muted2">not delivered</span>' : h1(v) + (r.targetTat && v > r.targetTat ? '<span class="flag bad">late</span>' : '') },
-          { k: 'shortKg', t: 'Short kg', num: 1, f: v => v > 0 ? '<b style="color:var(--red)">' + v + '</b>' : '' }], data, { sort: 'date' }) + '</details>');
+          { k: 'rate', t: 'Rate', num: 1 }, { k: 'rev', t: 'Revenue', num: 1, f: inr }, { k: 'diesel', t: 'Diesel L', num: 1 },
+          { k: 'rotv', t: 'Rotation TAT', num: 1, f: v => isNaN(v) ? '<span class="muted2">—</span>' : h1(v) },
+          { k: 'pkm', t: 'GPS KM', num: 1, f: v => v ? fmt(v, 0) : '<span class="muted2">—</span>' },
+          { k: 'epod', t: 'Delivered', f: (v, r) => v ? '<span style="color:var(--green)">✓' + (r.epodAt ? ' ' + JNP.dmy(iso(r.epodAt)).slice(0, 5) : '') + '</span>' : '<span class="muted2">pending</span>' },
+          { k: 'short', t: 'Short kg', num: 1, f: (v, r) => { const s = v || r.shortKg; return s > 0 ? '<b style="color:var(--red)">' + s + '</b>' : ''; } }], data, { sort: 'date' }) + '</details>');
   }
   function csv(data) {
-    const cols = ['day', 'lr', 'truck', 'cls', 'load', 'driver', 'dest', 'consignee', 'mt', 'rate', 'rev', 'diesel', 'adv', 'tat', 'shortKg'];
-    const body = [cols.join(',')].concat(data.map(x => cols.map(c => { const v = c === 'tat' ? (isNaN(x.tat) ? '' : x.tat.toFixed(1)) : x[c]; return '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"'; }).join(','))).join('\n');
+    const cols = ['day', 'di', 'lr', 'truck', 'cls', 'load', 'driver', 'dest', 'consignee', 'mt', 'rate', 'rev', 'diesel', 'adv', 'rotTat', 'pkm', 'epod', 'epodAt', 'recd', 'short'];
+    const body = [cols.join(',')].concat(data.map(x => cols.map(c => {
+      let v = x[c];
+      if (c === 'rotTat') v = isNaN(x.rotTat) ? '' : x.rotTat.toFixed(1);
+      else if (c === 'epod') v = x.epod ? 'Y' : '';
+      else if (c === 'epodAt') v = x.epodAt ? JNP.dmy(iso(x.epodAt)) : '';
+      else if (c === 'short') v = (x.short || x.shortKg) || '';
+      return '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"'; }).join(','))).join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'text/csv' })); a.download = 'JNP_trips_' + RAW.from + '_' + RAW.to + '.csv'; a.click();
   }
 
@@ -1460,17 +1505,18 @@
     const names = {}; T.forEach(x => names[x.dest] = 1);
     const data = Object.keys(names).map(n => {
       const tt = T.filter(x => x.dest === n), g = agg(tt), dm = M.destM[JNP.keyOf(n)] || {};
-      return { dest: n, trips: g.trips, trucks: new Set(tt.map(x => x.truck)).size, mt: g.mt, rev: g.rev, rate: g.mt ? g.rev / g.mt : NaN, km: dm.km || '', tat: g.tat, target: dm.tat || '', onTime: g.onTime, rot: g.rot, short: g.short, rpl: revPerL(g) };
+      const gps = avg(tt.map(x => x.pkm).filter(v => v > 0));   // 29 Nov (step 4): actual GPS lead (one way) from the pending report
+      return { dest: n, trips: g.trips, trucks: new Set(tt.map(x => x.truck)).size, mt: g.mt, rev: g.rev, rate: g.mt ? g.rev / g.mt : NaN, km: dm.km || '', gpsKm: gps, tat: g.tat, target: dm.tat || '', onTime: g.onTime, rot: g.rotT, short: g.short, rpl: revPerL(g) };
     });
     return '<div class="cgrid">' +
       sec('Trips', 'by destination', hbar(data.map(r => ({ label: r.dest, sub: fmt(r.mt, 0) + ' MT', value: r.trips, text: fmt(r.trips) })), { top: 12 })) +
       $m(sec('Revenue', 'by destination', hbar(data.map(r => ({ label: r.dest, value: r.rev, color: 'var(--s2)', text: inr(r.rev) })), { top: 12 }))) +
-      sec('Delivery TAT', 'avg hours, loading → unloading', hbar(data.filter(r => !isNaN(r.tat)).map(r => ({ label: r.dest, sub: r.target ? 'target ' + r.target + ' h' : '', value: r.tat, color: r.target && r.tat > r.target ? 'var(--red)' : 'var(--s3)', text: fmt(r.tat, 0) + ' h' })), { top: 12 })) +
+      sec('Avg KM per destination', 'actual GPS lead (one way), from the pending report', hbar(data.filter(r => !isNaN(r.gpsKm)).map(r => ({ label: r.dest, sub: r.km ? 'master ' + r.km + ' km' : '', value: r.gpsKm, color: 'var(--s3)', text: fmt(r.gpsKm, 0) + ' km' })), { top: 12 })) +
       $m(sec('Rate', 'avg ₹ per MT', hbar(data.filter(r => !isNaN(r.rate)).map(r => ({ label: r.dest, value: r.rate, color: 'var(--s4)', text: '₹' + fmt(r.rate) })), { top: 12 }))) +
       '</div>' + sec('All destinations', 'tap one for its trips', tv('Table view', table('tDe', [
       { k: 'dest', t: 'Destination' }, { k: 'trips', t: 'Trips', num: 1, bar: 1 }, { k: 'trucks', t: 'Trucks', num: 1 }, { k: 'mt', t: 'MT', num: 1, f: v => fmt(v, 1) }, { k: 'rev', t: 'Revenue', num: 1, f: inr },
-      { k: 'rate', t: 'Avg ₹/MT', num: 1, f: v => fmt(v) }, { k: 'km', t: 'KM (one way)', num: 1 }, { k: 'tat', t: 'Delivery TAT', num: 1, f: h1 }, { k: 'target', t: 'Target', num: 1, f: v => v ? v + ' h' : '<span class="muted2">set in master</span>' },
-      { k: 'onTime', t: 'On time', num: 1, f: pct }, { k: 'rot', t: 'Rotation', num: 1, f: dd }, { k: 'short', t: 'Short kg', num: 1, f: v => v > 0 ? v : '' }, { k: 'rpl', t: '₹/L', num: 1, f: v => isNaN(v) ? '—' : fmt(v, 1) }],
+      { k: 'rate', t: 'Avg ₹/MT', num: 1, f: v => fmt(v) }, { k: 'gpsKm', t: 'Avg GPS KM', num: 1, f: v => isNaN(v) ? '<span class="muted2">—</span>' : fmt(v, 0) }, { k: 'km', t: 'Master KM', num: 1, f: v => v || '<span class="muted2">—</span>' }, { k: 'target', t: 'Target', num: 1, f: v => v ? v + ' h' : '<span class="muted2">set in master</span>' },
+      { k: 'onTime', t: 'On time', num: 1, f: pct }, { k: 'rot', t: 'Rotation TAT', num: 1, f: dd }, { k: 'short', t: 'Short kg', num: 1, f: v => v > 0 ? v : '' }, { k: 'rpl', t: '₹/L', num: 1, f: v => isNaN(v) ? '—' : fmt(v, 1) }],
       data, { sort: 'trips', click: r => detail(r.dest, T.filter(x => x.dest === r.dest)) }))) + '<div id="detail"></div>';
   }
 
@@ -1518,7 +1564,45 @@
       (rows.length ? '<button type="button" class="shr btn2" data-s="offAll" style="color:#12804A;background:#E8F6EE">📲 Share full off-road list</button>' : '<div class="okline" style="margin-top:10px">All trucks on road ✓</div>') + '</div>' +
       OFF_GROUPS.map(card).join('');
   }
-  function fleetTab() { return fleetStatus() + loadPointTimes() + offRoadGroups() + fleet(); }
+  function fleetTab() { return fleetStatus() + rmInspections() + loadPointTimes() + offRoadGroups() + fleet() + rmTyres() + archivedCard(); }
+  // 29 Nov (step 3): vehicle inspections — the R&M tab's health check per Active truck
+  function rmInspections() {
+    const ins = (M.insp || []).filter(r => keepTruck(r.truck) && !M.archivedList.some(a => a.no === r.truck) && r.at && iso(r.at) >= RAW.from && iso(r.at) <= RAW.to);
+    if (!ins.length) return '<div class="sec card muted2" style="font-size:13px">🩺 Vehicle inspections: none logged in these dates. R&M head logs monthly / pre-trip checks on the app — they will show here per truck with score and open issues.</div>';
+    const openIss = sum(ins, r => n0(r.Open_Issues)), crit = sum(ins, r => n0(r.Critical_Issues)), fit = ins.filter(r => /fit/i.test(r.Result) && !/not/i.test(r.Result)).length;
+    const perT = {}; ins.forEach(r => { const t = perT[r.truck] = perT[r.truck] || { truck: r.truck, cls: r.cls, n: 0, score: [], open: 0, crit: 0, last: null, result: '' }; t.n++; t.score.push(n0(r.Score_Pct)); t.open += n0(r.Open_Issues); t.crit += n0(r.Critical_Issues); if (!t.last || r.at > t.last) { t.last = r.at; t.result = r.Result; } });
+    const rowsT = Object.values(perT).map(t => Object.assign(t, { avg: avg(t.score) }));
+    return sec('Vehicle inspections', ins.length + ' inspections · ' + Object.keys(perT).length + ' trucks checked',
+      '<div class="kpis">' + kpi('Inspections', ins.length, Object.keys(perT).length + ' trucks', 'var(--navy)') +
+      kpi('Avg score', isNaN(avg(ins.map(r => n0(r.Score_Pct)))) ? '—' : pct(avg(ins.map(r => n0(r.Score_Pct))) / 100), fit + ' fit', 'var(--ok)') +
+      kpi('Open issues', openIss, crit + ' critical', openIss ? 'var(--red)' : 'var(--ok)') + '</div>' +
+      tv('Table view', table('tIns', [{ k: 'truck', t: 'Truck' }, { k: 'cls', t: 'Class', f: v => clsTag(v) }, { k: 'n', t: 'Checks', num: 1 }, { k: 'avg', t: 'Avg score', num: 1, bar: 1, f: v => isNaN(v) ? '—' : fmt(v, 0) + '%', color: r => r.avg >= 80 ? 'var(--ok)' : 'var(--red)' },
+        { k: 'open', t: 'Open issues', num: 1, f: v => v ? '<b style="color:var(--red)">' + v + '</b>' : '0' }, { k: 'crit', t: 'Critical', num: 1, f: v => v ? '<span class="flag bad">' + v + '</span>' : '' },
+        { k: 'result', t: 'Last result', f: v => E(v || '') }, { k: 'last', t: 'Last check', f: v => v ? JNP.dmy(iso(v)) : '' }], rowsT, { sort: 'open' })));
+  }
+  // 29 Nov (step 3): tyre management — fitted register + events incl. truck→truck transfers (on-site)
+  function rmTyres() {
+    const fitted = (M.tyreM || []).filter(r => keepTruck(r.truck) && !M.archivedList.some(a => a.no === r.truck));
+    const ev = (M.tyr || []).filter(r => keepTruck(r.Truck_No));
+    const transfers = ev.filter(r => /transfer/i.test(r.Event_Type) || r.From_Truck);
+    if (!fitted.length && !ev.length) return '';
+    const byT = {}; fitted.forEach(r => byT[r.truck] = (byT[r.truck] || 0) + 1);
+    const cards = sec('Tyre management', fitted.length + ' tyres fitted across ' + Object.keys(byT).length + ' trucks' + (transfers.length ? ' · ' + transfers.length + ' transfers' : ''),
+      (fitted.length ? tv('Fitted tyres', table('tTy', [{ k: 'truck', t: 'Truck' }, { k: 'Current_Position', t: 'Pos' }, { k: 'Serial_No', t: 'Serial' }, { k: 'Brand', t: 'Brand' }, { k: 'Size', t: 'Size' },
+        { k: 'Total_KM_Run', t: 'KM run', num: 1, f: v => v ? fmt(n0(v)) : '' }, { k: 'Last_Tread_mm', t: 'Tread mm', num: 1, f: (v) => v === '' || v === undefined ? '' : (n0(v) <= 3 ? '<b style="color:var(--red)">' + fmt(n0(v), 1) + '</b>' : fmt(n0(v), 1)) },
+        { k: 'Cost_Per_KM', t: '₹/KM', num: 1, f: v => v ? fmt(n0(v), 2) : '' }], fitted, { sort: 'truck' })) : '') +
+      (transfers.length ? '<div class="muted2" style="margin:10px 0 4px">Tyre transfers (truck → truck, on site)</div>' +
+        table('tTyX', [{ k: 'Created_At', t: 'Date', f: v => JNP.dmy(String(v).replace('T', ' ')) }, { k: 'Serial_No', t: 'Serial' }, { k: 'From_Truck', t: 'From truck', f: v => E(v || '—') }, { k: 'From_Position', t: 'From pos' }, { k: 'Truck_No', t: 'To truck' }, { k: 'Position', t: 'To pos' }, { k: 'Reason', t: 'Reason' }], transfers, { sort: 'Created_At' }) : ''));
+    return cards;
+  }
+  // 29 Nov (step 3): Active vs Archived split — long-term off-road, "Archived – Non Compliant", measured separately
+  function archivedCard() {
+    const a = M.archivedList || []; if (!a.length) return '';
+    return sec('Archived — long-term off road', a.length + ' trucks marked Archived / Non-Compliant in Truck_Master · not in any Active count',
+      '<div class="card" style="border-left:4px solid #9AA4B2;font-size:13px;margin-bottom:8px">These trucks are off road long term. They are excluded from utilisation, trips, R&M averages and every Active-fleet number above.</div>' +
+      table('tArch', [{ k: 'no', t: 'Truck' }, { k: 'cap', t: 'Capacity', f: v => v ? classOf(v) : '' }, { k: 'own', t: 'Ownership', f: v => E(v || '') }, { k: 'vstatus', t: 'Vehicle status', f: v => '<span class="pill down">' + E(v || '') + '</span>' },
+        { k: 'compliance', t: 'Compliance', f: v => E(v || '') }, { k: 'odo', t: 'Last KM', num: 1, f: v => v ? fmt(v) : '' }, { k: 'driver', t: 'Driver', f: v => E(v || '') }], a, { sort: 'no' }));
+  }
   // 20 Nov: "At loading point" on the Truck Status board → order (LR) → reached loading point → loaded
   function loadPointTimes() {
     const inR = j => { const d = D(j.Order_At); return d && iso(d) >= RAW.from && iso(d) <= RAW.to && keepTruck(j.Truck_No); };

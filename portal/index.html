@@ -51,6 +51,22 @@
         <div id="resP"></div>
         <div class="last" id="lastP"></div>
       </div>
+      <div class="card upc" id="cardB">
+        <h3 class="cardh"><span>③ Pass Freight Bill · पास बिल</span></h3>
+        <div class="hint">UTCL portal › Pass Freight Bill report (bill no., passed vs submitted amount, payment date). Kept for records.</div>
+        <label class="btn upbtn" style="background:#12804A;color:#fff">⬆️ Upload Pass Freight Bill<input type="file" id="upB" accept=".xlsx,.xls,.csv" style="display:none"></label>
+        <div class="steps4" id="stB"></div>
+        <div id="resB"></div>
+        <div class="last" id="lastB"></div>
+      </div>
+      <div class="card upc" id="cardE">
+        <h3 class="cardh"><span>④ ePOD Transporter report · डिलीवरी</span></h3>
+        <div class="hint">UTCL portal › ePOD Transporter report (delivery date-time, received qty). Used for delivery time and shortage.</div>
+        <label class="btn upbtn" style="background:#7A3FB5;color:#fff">⬆️ Upload ePOD report<input type="file" id="upE" accept=".xlsx,.xls,.csv" style="display:none"></label>
+        <div class="steps4" id="stE"></div>
+        <div id="resE"></div>
+        <div class="last" id="lastE"></div>
+      </div>
     </div>
     <div class="hint" id="hist" style="margin:0 2px 10px"></div>
     <div id="sum"><div class="card muted">Checking the portal data…</div></div>
@@ -66,39 +82,49 @@
   const loadXlsx = () => window.XLSX ? Promise.resolve() : (XL = XL || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = res; s.onerror = () => { XL = null; rej(new Error('Could not load the Excel reader — check internet')); }; document.head.appendChild(s); }));
   const p2 = n => String(n).padStart(2, '0');
   const serial = v => { const d = new Date(Math.round((v - 25569) * 864e5)); return d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()) + ' ' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()); };
-  const DATE_COLS = ['PGI Date', 'EPOD Date', 'Billing Date', 'EPOD Date Time'], TEXT_COLS = ['DI No', 'Contact No', 'Vendor Code', 'Plant', 'MKT Plant'];
+  const DATE_COLS = ['PGI Date', 'EPOD Date', 'Billing Date', 'EPOD Date Time', 'Date & time of Confirmation', 'UTCL Doc Date', 'Payment Date'], TEXT_COLS = ['DI No', 'DI Number', 'Contact No', 'Vendor Code', 'Plant', 'MKT Plant', 'Vehicle Number', 'Invoice Number', 'UTCL Doc No', 'Transporter Bill No', 'RTGS No', 'Vendor'];
+  const HEAD_SIG = ['DI No', 'DI Number', 'UTCL Doc No', 'Transporter Bill No'];   // the real header row holds one of these (reports have a title row above)
   async function readPortalFile(f) {
     await loadXlsx();
     const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: false });
     const a = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true });
-    const h = a.findIndex(r => r.indexOf('DI No') >= 0 && r.indexOf('LR No') >= 0); if (h < 0) throw new Error(f.name + ': not a Transporter Portal file');
+    const h = a.findIndex(r => HEAD_SIG.some(s => r.indexOf(s) >= 0)); if (h < 0) throw new Error(f.name + ': not a UTCL Transporter Portal file');
     const hd = a[h].map(String), dc = DATE_COLS.map(c => hd.indexOf(c)), tc = TEXT_COLS.map(c => hd.indexOf(c));
     return [hd].concat(a.slice(h + 1).filter(r => r.some(x => x !== '')).map(r => r.map((v, i) => typeof v === 'number' && dc.indexOf(i) >= 0 && v > 30000 ? serial(v) : (typeof v === 'number' && tc.indexOf(i) >= 0 ? String(v) : v))));
   }
-  // two separate uploads, each with its own steps: read → save → update Loader entries & board → refresh numbers
-  const STEP_NAMES = ['Read the file', 'Save to history', 'Update Loader entries & truck board', 'Refresh numbers'];
-  function steps(el, state) { $(el).innerHTML = STEP_NAMES.map((n, i) => { const st = state[i] || 'wait', ic = { wait: '○', run: '⏳', ok: '✅', bad: '❌', skip: '–' }[st]; return '<div class="' + st + '"><i>' + ic + '</i>' + E(n) + (state.msg && state.msg[i] ? ' · <span>' + state.msg[i] + '</span>' : '') + '</div>'; }).join(''); }
+  const kindOfRows = h => (h.indexOf('DI Number') >= 0 && (h.indexOf('Received Qty (MT)') >= 0 || h.some(x => /Confirmation/i.test(x)))) ? 'epod'
+    : ((h.indexOf('UTCL Doc No') >= 0 || h.indexOf('Transporter Bill No') >= 0) && h.some(x => /Passed Amount|Submitted/i.test(x))) ? 'bill'
+    : h.indexOf('Freight Amount') >= 0 ? 'pending' : 'dispatch';
+  const STEP_FULL = ['Read the file', 'Save to history', 'Update Loader entries & truck board', 'Refresh numbers'], STEP_STORE = ['Read the file', 'Save to records'];
+  function steps(el, names, state) { $(el).innerHTML = names.map((n, i) => { const st = state[i] || 'wait', ic = { wait: '○', run: '⏳', ok: '✅', bad: '❌', skip: '–' }[st]; return '<div class="' + st + '"><i>' + ic + '</i>' + E(n) + (state.msg && state.msg[i] ? ' · <span>' + state.msg[i] + '</span>' : '') + '</div>'; }).join(''); }
+  const KN = { dispatch: 'Dispatch', pending: 'Pending LRs', bill: 'Pass Freight Bill', epod: 'ePOD' };
+  const BTN = { dispatch: '①', pending: '②', bill: '③', epod: '④' };
   async function upload(kind, inp) {
     const f = inp.files && inp.files[0]; inp.value = ''; if (!f) return;
-    const st = kind === 'dispatch' ? 'stD' : 'stP', res = kind === 'dispatch' ? 'resD' : 'resP', S = ['run']; S.msg = [E(f.name)]; steps(st, S); $(res).innerHTML = '';
+    const suf = { dispatch: 'D', pending: 'P', bill: 'B', epod: 'E' }[kind], st = 'st' + suf, res = 'res' + suf;
+    const doSync = kind === 'dispatch' || kind === 'pending', names = doSync ? STEP_FULL : STEP_STORE;
+    const S = ['run']; S.msg = [E(f.name)]; steps(st, names, S); $(res).innerHTML = '';
     document.querySelectorAll('.upbtn input').forEach(x => x.disabled = true);
     try {
-      const rows = await readPortalFile(f);
-      const isPend = rows[0].indexOf('Freight Amount') >= 0;
-      if (kind === 'dispatch' && isPend) throw new Error('This is the Pending LRs report — use button ②');
-      if (kind === 'pending' && !isPend) throw new Error('This is the Dispatch report — use button ①');
-      S[0] = 'ok'; S.msg[0] = (rows.length - 1) + ' rows'; S[1] = 'run'; steps(st, S);
+      const rows = await readPortalFile(f), got = kindOfRows(rows[0]);
+      if (got !== kind) throw new Error('This looks like the ' + KN[got] + ' report — use button ' + BTN[got]);
+      S[0] = 'ok'; S.msg[0] = (rows.length - 1) + ' rows'; S[1] = 'run'; steps(st, names, S);
       const r = await JNP.call('portalUpload', { kind: kind, rows: rows, file: f.name });
-      S[1] = 'ok'; S.msg[1] = kind === 'dispatch' ? '<b>' + r.added + ' new</b> · ' + r.updated + ' updated' : r.inFile + ' pending'; S[2] = 'run'; steps(st, S);
-      $(res).innerHTML = kind === 'dispatch' ? resDispatch(r) : resPending(r);
-      const y = await JNP.call('portalSyncNow', {});
-      if (y.syncError) { S[2] = 'bad'; S.msg[2] = E(y.syncError) + ' — the 30-minute sync will retry'; }
-      else { S[2] = 'ok'; S.msg[2] = (y.sync.updated || 0) + ' entries filled' + (y.sync.moved ? ' · ' + y.sync.moved + ' trucks moved' : '') + (y.sync.waiting ? ' · <b>' + y.sync.waiting + ' corrections wait</b> (below)' : ''); }
-      S[3] = 'run'; steps(st, S); await load(); S[3] = 'ok'; S.msg[3] = 'dashboard shows it now'; steps(st, S);
-      JNP.toast(kind === 'dispatch' ? 'Dispatch saved · ' + r.added + ' new DIs' : 'Pending LRs saved · ' + r.inFile + ' DIs', 'ok', 5000);
-    } catch (e) { const i = S.findIndex(x => x === 'run'); S[i < 0 ? 0 : i] = 'bad'; S.msg[i < 0 ? 0 : i] = E(e.message); steps(st, S); }
+      S[1] = 'ok'; S.msg[1] = kind === 'dispatch' ? '<b>' + r.added + ' new</b> · ' + r.updated + ' updated' : kind === 'pending' ? r.inFile + ' pending' : '<b>' + r.added + ' new</b> · ' + r.updated + ' updated';
+      $(res).innerHTML = { dispatch: resDispatch, pending: resPending, bill: resBill, epod: resEpod }[kind](r);
+      if (doSync) {
+        S[2] = 'run'; steps(st, names, S);
+        const y = await JNP.call('portalSyncNow', {});
+        if (y.syncError) { S[2] = 'bad'; S.msg[2] = E(y.syncError) + ' — the 30-minute sync will retry'; }
+        else { S[2] = 'ok'; S.msg[2] = (y.sync.updated || 0) + ' entries filled' + (y.sync.moved ? ' · ' + y.sync.moved + ' trucks moved' : '') + (y.sync.waiting ? ' · <b>' + y.sync.waiting + ' corrections wait</b> (below)' : ''); }
+        S[3] = 'run'; steps(st, names, S); await load(); S[3] = 'ok'; S.msg[3] = 'dashboard shows it now'; steps(st, names, S);
+      } else { steps(st, names, S); await load(); }
+      JNP.toast(KN[kind] + ' saved · ' + (r.added !== undefined ? r.added + ' new' : r.inFile + ' rows'), 'ok', 5000);
+    } catch (e) { const i = S.findIndex(x => x === 'run'); S[i < 0 ? 0 : i] = 'bad'; S.msg[i < 0 ? 0 : i] = E(e.message); steps(st, names, S); }
     document.querySelectorAll('.upbtn input').forEach(x => x.disabled = false);
   }
+  function resBill(r) { return '<div class="res"><span class="big">' + r.added + '</span> new bills · ' + r.updated + ' updated · ' + r.inFile + ' in the file<div class="chips"><span>₹' + Number(r.passedAmt || 0).toLocaleString('en-IN') + ' passed</span><span>' + r.total + ' bills on record</span></div></div>'; }
+  function resEpod(r) { return '<div class="res"><span class="big">' + r.added + '</span> new ePODs · ' + r.updated + ' updated · ' + r.inFile + ' in the file<div class="chips"><span>📄 ' + (r.delivered || 0) + ' with received qty</span><span>' + r.total + ' deliveries on record</span></div></div>'; }
   function resDispatch(r) {
     return '<div class="res"><span class="big">' + r.added + '</span> new DIs · ' + r.updated + ' updated · ' + r.inFile + ' in the file<br>History now <b>' + r.total + ' DIs</b> · ' + E(r.from) + ' → ' + E(r.to) +
       (r.last7 && r.last7.length ? '<div class="chips">' + r.last7.map(d => '<span>' + E(d.day) + ': ' + d.n + ' · ' + Math.round(d.mt) + ' MT</span>').join('') + '</div>' : '') +
@@ -111,7 +137,9 @@
   }
   $('upD').onchange = () => upload('dispatch', $('upD'));
   $('upP').onchange = () => upload('pending', $('upP'));
-  steps('stD', []); steps('stP', []);
+  $('upB').onchange = () => upload('bill', $('upB'));
+  $('upE').onchange = () => upload('epod', $('upE'));
+  steps('stD', STEP_FULL, []); steps('stP', STEP_FULL, []); steps('stB', STEP_STORE, []); steps('stE', STEP_STORE, []);
   await JNP.requireModule(['FIN-05']);
   let P = null;
   await JNP.masters().catch(() => { });
@@ -119,7 +147,7 @@
   const lbl = { Truck_No: 'Truck', Destination: 'Destination', LR_No: 'LR (actual)' };
   async function load() {
     $('sum').innerHTML = '<div class="card muted">Checking the portal data…</div>'; $('act').innerHTML = ''; $('lists').innerHTML = '';
-    try { P = await JNP.call('portalPreview', {}); draw(); const U = P.uploads || {}, lastTxt = x => x ? 'Last upload: <b>' + E(x.at) + '</b> by ' + E(x.by) + (x.file ? ' · ' + E(x.file) : '') + ' · ' + x.inFile + ' rows' + (x.added !== undefined ? ' · ' + x.added + ' new' : '') : 'Not uploaded yet from this page'; $('lastD').innerHTML = lastTxt(U.dispatch); $('lastP').innerHTML = lastTxt(U.pending); const h = P.hist; $('hist').innerHTML = h ? '📚 Saved dispatch history: <b>' + h.n + ' DIs</b>' + (h.n ? ' · ' + E(h.from) + ' → ' + E(h.to) : '') + ' · pending list: ' + h.pending + ' DIs' : ''; }
+    try { P = await JNP.call('portalPreview', {}); draw(); const U = P.uploads || {}, lastTxt = x => x ? 'Last upload: <b>' + E(x.at) + '</b> by ' + E(x.by) + (x.file ? ' · ' + E(x.file) : '') + ' · ' + x.inFile + ' rows' + (x.added !== undefined ? ' · ' + x.added + ' new' : '') : 'Not uploaded yet from this page'; $('lastD').innerHTML = lastTxt(U.dispatch); $('lastP').innerHTML = lastTxt(U.pending); $('lastB').innerHTML = lastTxt(U.bill); $('lastE').innerHTML = lastTxt(U.epod); const h = P.hist; $('hist').innerHTML = h ? '📚 Saved dispatch history: <b>' + h.n + ' DIs</b>' + (h.n ? ' · ' + E(h.from) + ' → ' + E(h.to) : '') + ' · pending list: ' + h.pending + ' DIs' : ''; }
     catch (e) { $('sum').innerHTML = '<div class="card"><span class="err">' + E(e.message) + '</span></div>'; }
   }
   function draw() {
