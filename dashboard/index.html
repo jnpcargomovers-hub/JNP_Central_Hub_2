@@ -510,7 +510,7 @@
     const np = list.filter(x => !x.onPortal);
     return { trips: list.length, mt: sum(list, x => x.mt), rev: sum(list, x => x.rev), notPortal: np.length, notPortalMt: sum(np, x => x.mt), diesel: sum(list, x => x.diesel), dieselTrips: withD.length,
       gp: sum(list, x => x.gp), dCost: sum(list, x => x.dCost), defCost: sum(list, x => x.defCost), adv: sum(list, x => x.adv), noDRate: list.filter(x => x.noDRate).length, dEst: list.filter(x => x.dEst).length,
-      cap: sum(list, x => x.cap), km: sum(km, x => x.km), kmDiesel: sum(km, x => x.diesel), rot: avg(list.map(x => x.rot).filter(v => !isNaN(v))),
+      cap: sum(list, x => x.cap), km: sum(km, x => x.km), kmDiesel: sum(km, x => x.diesel), trucks: new Set(list.map(x => x.truck).filter(Boolean)), rot: avg(list.map(x => x.rot).filter(v => !isNaN(v))),
       rotT: avg(list.map(x => x.rotTat).filter(v => !isNaN(v) && v >= 0 && v < 30 * 24)), delivered: list.filter(x => x.epod).length, gpsKm: sum(list, x => x.pkm || 0), gpsN: list.filter(x => x.pkm > 0).length, shortP: sum(list, x => x.short || 0),
       tat: avg(list.map(x => x.tat).filter(v => !isNaN(v) && v >= 0 && v < 240)), short: sum(list, x => x.shortKg), est: list.filter(x => x.mtEst).length, portal: list.filter(x => x.portal).length,
       onTime: (() => { const z = list.filter(x => !isNaN(x.tat) && x.targetTat); return z.length ? z.filter(x => x.tat <= x.targetTat).length / z.length : NaN; })(),
@@ -738,7 +738,7 @@
     rpl: { l: '₹ earned per litre diesel', money: 1, f: g => revPerL(g), t: v => '₹' + fmt(v, 1) },
     diesel: { l: 'Diesel (litres)', f: g => g.diesel, t: v => fmt(v) + ' L', add: 1 },
     km: { l: 'KM run', f: g => g.km, t: v => fmt(v) + ' km', add: 1 },
-    kmpl: { l: 'KM per litre', f: g => g.kmDiesel ? g.km / g.kmDiesel : NaN, t: v => fmt(v, 2) },
+    kmpl: { l: 'KM per litre', f: g => dslAgg(g.trucks).kmpl, t: v => fmt(v, 2) },
     rot: { l: 'Rotation TAT (loading to loading)', low: 1, f: g => (isNaN(g.rotT) ? g.rot : g.rotT) / 24, t: v => fmt(v, 1) + ' d' },
     gpskm: { l: 'Avg GPS KM (one way)', f: g => g.gpsN ? g.gpsKm / g.gpsN : NaN, t: v => fmt(v, 0) + ' km' },
     tat: { l: 'Delivery time', low: 1, f: g => g.tat, t: v => fmt(v, 0) + ' h' },
@@ -1145,7 +1145,7 @@
     String((RAW.settings || {}).Diesel_Targets || '').split(',').forEach(p => { const m = p.match(/(\d+)\s*T?\s*=\s*([\d.]+)/i); if (m) t[m[1] + 'T'] = Number(m[2]); });
     return t;
   }
-  function dieselAudit() {
+  function dieselAuditAll() {
     const TG = dieselTargets(), ev = {};
     const add = (no, e) => { if (!no) return; (ev[no] = ev[no] || []).push(e); };
     M.all.filter(x => x.day >= RAW.from && x.day <= RAW.to && x.diesel > 0).forEach(x => add(x.truck, { at: x.at, km: x.km0 || NaN, l: x.diesel, rate: x.dRate > 50 ? x.dRate : (M.rateAt('Diesel', x.at) || NaN), src: 'LR ' + (x.lr || ''), driver: x.driver }));
@@ -1169,9 +1169,17 @@
         driver: Object.keys(drivers).sort((a, b) => drivers[b] - drivers[a]).join(', '), lastLitres: last ? last.l : 0 };
       r.flag = r.back ? 'back' : r.low ? 'low' : isNaN(kmpl) ? 'na' : 'ok';
       return r;
-    }).filter(r => (!dCls || r.cls === dCls) && (fLoad === 'All' || r.load === fLoad));
+    });
   }
+  // the Diesel tab view (respects the size chip + load-type filter)
+  function dieselAudit() { return dieselAuditAll().filter(r => (!dCls || r.cls === dCls) && (fLoad === 'All' || r.load === fLoad)); }
+  // ONE diesel truth: KM/L shown anywhere on the dashboard (headline, Explore, per-truck, per-driver) comes from this same fill-to-fill audit,
+  // aggregated over the trucks in that view — so extra/intermittent diesel is ALWAYS in the denominator and every KM/L matches the Diesel tab.
+  let _dslMap = null, _dslRaw = null;
+  function dslMap() { if (_dslMap && _dslRaw === RAW) return _dslMap; _dslRaw = RAW; _dslMap = {}; dieselAuditAll().forEach(r => { _dslMap[r.truck] = r; }); return _dslMap; }
+  function dslAgg(set) { const m = dslMap(); let km = 0, l = 0; if (set) set.forEach(t => { const r = m[t]; if (r && !r.back && isFinite(r.kmpl)) { km += r.km; l += r.litres; } }); return { km: km, l: l, kmpl: l ? km / l : NaN }; }
   window.__dsl = () => dieselAudit();   // test hook
+  window.__dslAgg = dslAgg;             // test hook
   function dieselTab() {
     // month to date: the tab always shows one calendar month (this month up to today)
     const today = iso(new Date()), mEndOf = f => iso(new Date(+f.slice(0, 4), +f.slice(5, 7), 0));
@@ -1448,7 +1456,7 @@
     const data = fleet.map(t => {
       const tt = T.filter(x => x.truck === t.no), g = agg(tt), b = M.bds.filter(x => x.Truck_No === t.no), last = M.lastTrip['T' + t.no];
       const spend = sum(M.mnt.filter(m => m.Truck_No === t.no), m => m.Total_Cost) + sum(M.tex.filter(m => m.Truck_No === t.no), m => m.Amount) + sum(M.tyr.filter(m => m.Truck_No === t.no), m => m.Cost);
-      return { truck: t.no, cls: classOf(t.cap), status: t.status, trips: g.trips, mt: g.mt, rev: g.rev, km: g.km, diesel: g.diesel, kmpl: g.kmDiesel ? g.km / g.kmDiesel : NaN, rpl: revPerL(g),
+      return { truck: t.no, cls: classOf(t.cap), status: t.status, trips: g.trips, mt: g.mt, rev: g.rev, km: g.km, diesel: g.diesel, kmpl: dslAgg(g.trucks).kmpl, rpl: revPerL(g),
         rot: g.rot, idleNow: last ? (M.end - last.at) / 864e5 : NaN, waitAfterUnload: avg(tt.map(x => x.truckIdle).filter(v => !isNaN(v) && v >= 0 && v < 15 * 24)),
         down: sum(b, x => x.inHrs), bds: b.length, spend: spend, rpt: b.filter(x => x.Repeat_Flag === 'Yes').length + M.mnt.filter(m => m.Truck_No === t.no && m.Repeat_Flag === 'Yes').length };
     });
@@ -1474,7 +1482,7 @@
       const tt = T.filter(x => x.driver === n), g = agg(tt), last = M.lastTrip['D' + n];
       const deb = sum(M.hand.filter(h => h.Driver_Name === n && /Approved|Paid/.test(h.Status)), h => h.Proposed_Debit);
       return { driver: n, trips: g.trips, trucks: [...new Set(tt.map(x => x.truck))].join(', '), mt: g.mt, rev: g.rev, adv: sum(tt, x => x.adv), idleGap: avg(tt.map(x => x.drvIdle).filter(v => !isNaN(v))),
-        idleNow: last ? (M.end - last.at) / 864e5 : NaN, tat: g.tat, onTime: g.onTime, short: g.short, km: g.km, kmpl: g.kmDiesel ? g.km / g.kmDiesel : NaN, debit: deb };
+        idleNow: last ? (M.end - last.at) / 864e5 : NaN, tat: g.tat, onTime: g.onTime, short: g.short, km: g.km, kmpl: dslAgg(g.trucks).kmpl, debit: deb };
     });
     const opts = '<option value="">— all drivers —</option>' + data.map(d => d.driver).sort().map(n => '<option' + (window.__drv === n ? ' selected' : '') + '>' + E(n) + '</option>').join('');
     setTimeout(() => { const s = $('selDrv'); if (s) s.onchange = () => { window.__drv = s.value; render(); }; }, 0);
@@ -1659,14 +1667,14 @@
 
   function diesel(T) {
     const a = agg(T);
-    const cls = CLASSES.map(c => c + 'T').concat(['Other']).map(c => { const g = agg(T.filter(x => x.cls === c)); return { cls: c, trips: g.trips, diesel: g.diesel, rev: g.rev, rpl: revPerL(g), cov: g.trips ? g.dieselTrips / g.trips : NaN, kmpl: g.kmDiesel ? g.km / g.kmDiesel : NaN, lpt: g.trips ? g.diesel / g.trips : NaN }; }).filter(r => r.trips);
+    const cls = CLASSES.map(c => c + 'T').concat(['Other']).map(c => { const g = agg(T.filter(x => x.cls === c)); return { cls: c, trips: g.trips, diesel: g.diesel, rev: g.rev, rpl: revPerL(g), cov: g.trips ? g.dieselTrips / g.trips : NaN, kmpl: dslAgg(g.trucks).kmpl, lpt: g.trips ? g.diesel / g.trips : NaN }; }).filter(r => r.trips);
     const trk = {}; T.forEach(x => (trk[x.truck] = trk[x.truck] || []).push(x));
-    const tr = Object.keys(trk).map(k => { const g = agg(trk[k]); return { truck: k, cls: trk[k][0].cls, trips: g.trips, diesel: g.diesel, rev: g.rev, rpl: revPerL(g), cov: g.trips ? g.dieselTrips / g.trips : NaN, kmpl: g.kmDiesel ? g.km / g.kmDiesel : NaN }; });
+    const tr = Object.keys(trk).map(k => { const g = agg(trk[k]); return { truck: k, cls: trk[k][0].cls, trips: g.trips, diesel: g.diesel, rev: g.rev, rpl: revPerL(g), cov: g.trips ? g.dieselTrips / g.trips : NaN, kmpl: dslAgg(g.trucks).kmpl }; });
     const lowCov = cls.filter(r => r.cov < .7), avgR = revPerL(a);
     const dates = []; for (let d = new Date(M.from); d <= M.to; d = new Date(d.getTime() + 864e5)) dates.push(iso(d));
     const CL = cls.map(r => r.cls);
     return '<div class="kpis">' + $m(kpi('Revenue per litre', isNaN(avgR) ? '—' : '₹' + fmt(avgR, 1), 'total freight ÷ total diesel entered', 'var(--orange)')) + kpi('Diesel entered', fmt(a.diesel) + ' L', 'on ' + a.dieselTrips + ' of ' + a.trips + ' trips') +
-      $m(kpi('Freight revenue', inr(a.rev))) + kpi('KM per litre', a.kmDiesel ? fmt(a.km / a.kmDiesel, 2) : '—', 'where next loading KM is known') + '</div>' +
+      $m(kpi('Freight revenue', inr(a.rev))) + (() => { const d = dslAgg(a.trucks); return kpi('KM per litre', isFinite(d.kmpl) ? fmt(d.kmpl, 2) : '—', 'fill-to-fill incl. extra diesel · same as the Diesel tab'); })() + '</div>' +
       (lowCov.length ? '<div class="note">⚠️ ' + lowCov.map(r => r.cls).join(', ') + ': diesel is entered on few trips (filled in lumps), so ₹/litre is worked out over the whole period — reliable only when every fill in the period is entered.</div>' : '') +
       sec('Diesel per day', 'litres entered, by class', columns('cDsl', dates, CL.map(c => ({ name: c, color: CLASS_COLOR[c], values: dates.map(d => sum(T.filter(x => x.day === d && x.cls === c), x => x.diesel)) })), { unit: 'L', label: d => d.slice(8, 10) + '/' + d.slice(5, 7) })) +
       '<div class="cgrid">' +
