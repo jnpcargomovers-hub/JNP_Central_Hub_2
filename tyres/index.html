@@ -38,7 +38,8 @@
   let tyres = [], clientReqId = JNP.uid();
   async function loadTyres() { try { tyres = (await JNP.call('tyres', {})).rows; } catch (e) { tyres = []; } }
   await loadTyres();
-  const EV = JNP.list('Tyre_Event').length ? JNP.list('Tyre_Event') : ['Purchase', 'Fit', 'Remove', 'Rotate', 'Puncture Repair', 'Retread Sent', 'Retread Received', 'Inspection', 'Scrap'];
+  const EV = (JNP.list('Tyre_Event').length ? JNP.list('Tyre_Event').slice() : ['Purchase', 'Fit', 'Remove', 'Rotate', 'Puncture Repair', 'Retread Sent', 'Retread Received', 'Inspection', 'Scrap']);
+  if (EV.indexOf('Transfer') < 0) EV.splice(4, 0, 'Transfer');   // 7 Dec: tyre moved vehicle→vehicle (no tyre register needed)
   const is = (v, ...e) => e.indexOf(v.Event_Type) >= 0;
   const F = JNP.form($('fields'), [
     { k: 'Event_Type', label: 'What happened?', type: 'select', options: EV, req: true },
@@ -51,8 +52,11 @@
     { k: 't_Price', label: 'Price ₹', type: 'num', show: v => is(v, 'Purchase'), noSend: true },
     { k: 't_Invoice', label: 'Invoice photo', type: 'photo', show: v => is(v, 'Purchase'), noSend: true },
     // existing tyre
-    { k: 'Serial_No', label: 'Tyre (serial / ID)', upper: true, req: v => v.Event_Type && !is(v, 'Purchase'), show: v => v.Event_Type && !is(v, 'Purchase') },
-    { k: 'Truck_No', label: 'Truck', type: 'truck', allowNew: false, req: v => is(v, 'Fit'), show: v => is(v, 'Fit') },
+    { k: 'Serial_No', label: 'Tyre (serial / ID)', upper: true, req: v => v.Event_Type && !is(v, 'Purchase', 'Transfer'), show: v => v.Event_Type && !is(v, 'Purchase', 'Transfer') },
+    // transfer: original vehicle → new vehicle + condition (no tyre register)
+    { k: 'From_Truck', label: 'From — original vehicle', hi: 'किस गाड़ी से', type: 'truck', allowNew: false, req: v => is(v, 'Transfer'), show: v => is(v, 'Transfer') },
+    { k: 'Truck_No', label: 'Truck (new vehicle on Transfer)', hi: 'गाड़ी', type: 'truck', allowNew: false, req: v => is(v, 'Fit', 'Transfer'), show: v => is(v, 'Fit', 'Transfer') },
+    { k: 'Condition', label: 'Tyre condition', hi: 'टायर कंडीशन', type: 'seg', options: ['New', 'Medium', 'Old'], req: v => is(v, 'Transfer'), show: v => is(v, 'Transfer') },
     { k: 'Position', label: 'Position', type: 'select', list: 'Tyre_Position', req: v => is(v, 'Fit', 'Rotate'), show: v => is(v, 'Fit', 'Rotate') },
     { k: 'Odometer_KM', label: 'Odometer KM', type: 'num', req: v => is(v, 'Fit', 'Remove'), show: v => is(v, 'Fit', 'Remove', 'Inspection', 'Puncture Repair') },
     { k: 'Tread_Depth_mm', label: 'Tread depth (mm)', type: 'dec', req: v => is(v, 'Inspection'), show: v => is(v, 'Remove', 'Inspection') },
@@ -82,14 +86,17 @@
       const bad = F.check(); if (bad) throw new Error(bad);
       const v = F.values(), a = F.all(), data = Object.assign({}, v);
       if (v.Event_Type === 'Purchase') data.tyre = { Serial_No: a.t_Serial, Brand: a.t_Brand, Size: a.t_Size, Model: a.t_Model, Tyre_Type: a.t_Type, Price: a.t_Price, Vendor: v.Vendor, Invoice_Photo_URL: a.t_Invoice };
-      else { const t = tyres.find(x => x.Tyre_ID === v.Serial_No.toUpperCase()); if (t) { data.Tyre_ID = t.Tyre_ID; delete data.Serial_No; } }
+      else if (v.Serial_No) { const t = tyres.find(x => x.Tyre_ID === v.Serial_No.toUpperCase()); if (t) { data.Tyre_ID = t.Tyre_ID; delete data.Serial_No; } }
       if (v.Event_Type === 'Remove') data.newStatus = a.newStatus;
       const out = await JNP.call('save', { module: CODE, clientReqId: clientReqId, data: data });
       const r = out.record;
-      const msg = JNP.waText('🛞 TYRE ' + r.Event_Type.toUpperCase() + ' · ' + r.Serial_No, [['Tyre', r.Tyre_ID], ['Truck', r.Truck_No], ['Position', (r.From_Position ? r.From_Position + ' → ' : '') + (r.Position || '')],
-        ['KM', r.Odometer_KM], ['Ran this fitment', r.KM_This_Fitment ? r.KM_This_Fitment + ' km' : ''], ['Tread', r.Tread_Depth_mm ? r.Tread_Depth_mm + ' mm' : ''], ['Cost', JNP.inr(r.Cost)], ['Vendor', r.Vendor], ['Reason', r.Reason]]);
+      const isX = r.Event_Type === 'Transfer';
+      const msg = isX
+        ? JNP.waText('🛞 TYRE TRANSFER', [['From', r.From_Truck], ['To', r.Truck_No], ['Condition', r.Condition], ['Remark', r.Remark]])
+        : JNP.waText('🛞 TYRE ' + r.Event_Type.toUpperCase() + ' · ' + r.Serial_No, [['Tyre', r.Tyre_ID], ['Truck', r.Truck_No], ['Position', (r.From_Position ? r.From_Position + ' → ' : '') + (r.Position || '')],
+          ['KM', r.Odometer_KM], ['Ran this fitment', r.KM_This_Fitment ? r.KM_This_Fitment + ' km' : ''], ['Tread', r.Tread_Depth_mm ? r.Tread_Depth_mm + ' mm' : ''], ['Cost', JNP.inr(r.Cost)], ['Vendor', r.Vendor], ['Reason', r.Reason]]);
       $('f').classList.add('hidden');
-      JNP.done($('doneCard'), { title: r.Event_Type.toUpperCase() + ' SAVED', big: r.Serial_No, sub: [r.Tyre_ID, r.Truck_No, r.Position].filter(Boolean).join(' · '),
+      JNP.done($('doneCard'), { title: (isX ? 'TRANSFER' : r.Event_Type.toUpperCase()) + ' SAVED', big: isX ? (r.From_Truck + ' → ' + r.Truck_No) : r.Serial_No, sub: isX ? ('Condition: ' + r.Condition) : [r.Tyre_ID, r.Truck_No, r.Position].filter(Boolean).join(' · '),
         buttons: [{ label: '📲 Share on WhatsApp', onClick: () => JNP.whatsapp(msg) }],
         onNew: () => { F.reset(); clientReqId = JNP.uid(); $('doneCard').classList.add('hidden'); $('f').classList.remove('hidden'); } });
       loadTyres();
