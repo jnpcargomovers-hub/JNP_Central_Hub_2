@@ -296,15 +296,15 @@
     const dest = destTxt(r.dest).toUpperCase(), partyUp = (String(t.Party || '').trim().toUpperCase()) || dest;
     // title-case for the sentence, but keep short all-caps words (STO, GGBS…) as acronyms
     const niceParty = (String(t.Party || '').trim().split(/\s+/).filter(Boolean).map(w => (w.length <= 3 && w === w.toUpperCase()) ? w : tc(w)).join(' ')) || tc(destTxt(r.dest));
-    return 'JNP CARGO MOVERS PVT. LTD.\n\n' +
-      '⚠️ UNLOADING ISSUE\n\n' +
-      'VEHICLE - *' + r.no + '* - ' + mt + '\n' +
-      'REACHED DATE - ' + fmtDT(reD) + '\n' +
-      '❗DAY - *' + ordDay(Math.floor(hrs / 24) + 1) + ' DAY* | UNLOADING TAT SO FAR - *' + tatTxt(hrs) + '* (as of ' + fmtDT(nowD) + ')\n\n' +
-      'DESTINATION - ' + dest + '\n' +
-      'PARTY - ' + partyUp + '\n\n' +
-      'HOLD REASON - The receiving party has not unloaded the vehicle yet.\n\n' +
-      'Sir / Ma\'am, our vehicle is still awaiting unloading at ' + niceParty + '. Kindly prioritise unloading and confirm when the vehicle can be released for its next trip.';
+    return '*JNP CARGO MOVERS PVT. LTD.*\n\n' +
+      '*⚠️ UNLOADING ISSUE*\n\n' +
+      '*VEHICLE - ' + r.no + ' - ' + mt + '*\n' +
+      '*REACHED DATE - ' + fmtDT(reD) + '*\n' +
+      '*❗DAY - ' + ordDay(Math.floor(hrs / 24) + 1) + ' DAY | UNLOADING TAT SO FAR - ' + tatTxt(hrs) + ' (as of ' + fmtDT(nowD) + ')*\n\n' +
+      '*DESTINATION - ' + dest + '*\n' +
+      '*PARTY - ' + partyUp + '*\n\n' +
+      '*HOLD REASON - The receiving party has not unloaded the vehicle yet.*\n\n' +
+      '*Sir / Ma\'am, our vehicle is still awaiting unloading at ' + niceParty + '. Kindly prioritise unloading and confirm when the vehicle can be released for its next trip.*';
   }
   function escSheet(r) {
     const t = r.trip || {};
