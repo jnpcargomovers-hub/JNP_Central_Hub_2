@@ -283,19 +283,42 @@
     const rest = a.filter(r => !(r.hrs > 12)); if (rest.length) out += '\nOthers (upto 12 hours) -\n\n' + rest.map(r => line(r, true)).join('\n') + '\n';
     return out + '\nRegards\nJNP team';
   }
+  // 7 Dec: company-approved UNLOADING escalation — ONE vehicle per message, with exact TAT (hours + minutes), the day count, reached date, destination and party.
+  const pDate = v => { if (!v) return null; const m = String(v).trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})(?:[ T,]+(\d{1,2}):(\d{2}))?/); if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)); const d = new Date(String(v).trim().replace(' ', 'T')); return isNaN(d) ? null : d; };
+  const p2 = n => String(n).padStart(2, '0');
+  const fmtDT = d => { if (!d) return '—'; let h = d.getHours(), ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return p2(d.getDate()) + '-' + p2(d.getMonth() + 1) + '-' + d.getFullYear() + ', ' + h + ':' + p2(d.getMinutes()) + ' ' + ap; };
+  const ordDay = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+  const tatTxt = hrs => { let hh = Math.floor(hrs), mm = Math.round((hrs - hh) * 60); if (mm === 60) { hh++; mm = 0; } return ((hh ? hh + ' hour' + (hh !== 1 ? 's' : '') : '') + (hh && mm ? ' ' : '') + (mm ? mm + ' minute' + (mm !== 1 ? 's' : '') : '')) || '0 minutes'; };
+  function unloadVehicleText(r) {
+    const t = r.trip || {}, nowD = pDate(DATA && DATA.now) || new Date(), reD = pDate(t.Reached_At) || pDate(r.since);
+    const hrs = !isNaN(r.hrs) ? r.hrs : (reD ? Math.max(0, (nowD - reD) / 36e5) : 0);
+    const mt = r.cap ? Math.round(r.cap) + ' MT' : (Number(t.Qty_MT) ? Number(t.Qty_MT) + ' MT' : '—');
+    const dest = destTxt(r.dest).toUpperCase(), partyUp = (String(t.Party || '').trim().toUpperCase()) || dest;
+    // title-case for the sentence, but keep short all-caps words (STO, GGBS…) as acronyms
+    const niceParty = (String(t.Party || '').trim().split(/\s+/).filter(Boolean).map(w => (w.length <= 3 && w === w.toUpperCase()) ? w : tc(w)).join(' ')) || tc(destTxt(r.dest));
+    return 'JNP CARGO MOVERS PVT. LTD.\n\n' +
+      '⚠️ UNLOADING ISSUE\n\n' +
+      'VEHICLE - *' + r.no + '* - ' + mt + '\n' +
+      'REACHED DATE - ' + fmtDT(reD) + '\n' +
+      '❗DAY - *' + ordDay(Math.floor(hrs / 24) + 1) + ' DAY* | UNLOADING TAT SO FAR - *' + tatTxt(hrs) + '* (as of ' + fmtDT(nowD) + ')\n\n' +
+      'DESTINATION - ' + dest + '\n' +
+      'PARTY - ' + partyUp + '\n\n' +
+      'HOLD REASON - The receiving party has not unloaded the vehicle yet.\n\n' +
+      'Sir / Ma\'am, our vehicle is still awaiting unloading at ' + niceParty + '. Kindly prioritise unloading and confirm when the vehicle can be released for its next trip.';
+  }
   function escSheet(r) {
     const t = r.trip || {};
     sheet('<h3>📣 Escalate · ' + E(r.no.slice(-4)) + '</h3><div class="sub">' + E(S(r.st).en) + ' for ' + Math.floor(r.hrs) + ' h' + (Number(t.Escalations) ? ' · escalated ' + t.Escalations + '× before' : '') + '</div>' +
-      '<div class="field"><label>Message (you can change it)</label><textarea id="eT" class="input" rows="9">' + E(S(r.st).esc === 'unload' ? unloadText([r]) : escText(r)) + '</textarea></div>' +
+      '<div class="field"><label>Message — edit the HOLD REASON to the real one before sending</label><textarea id="eT" class="input" rows="14">' + E(S(r.st).esc === 'unload' ? unloadVehicleText(r) : escText(r)) + '</textarea></div>' +
       '<button class="btn red" type="button" id="eGo">📲 Share on WhatsApp</button>');
     $('eGo').onclick = async () => { const txt = $('eT').value; try { await JNP.call('tripEscalate', { trucks: [r.no], stage: r.st, text: txt }); } catch (e) { } JNP.whatsapp(txt); close(); load(); };
   }
   function groupSheet(k, a, cg) {
-    if (k === 'UNLOAD_ALL') { cg = cg || (cargoF === 'All' ? 'BULK' : cargoF); a = unloadRows(cg); k = 'UNLOADING'; if (!a.length) return;
-      sheet('<h3>📣 ' + CG[cg] + ' unloading message · ' + a.length + ' trucks</h3><div class="sub">' + mtOf(a) + ' MT at destination · grouped by hours waiting</div>' +
-        '<div class="field"><label>Message (you can change it)</label><textarea id="eT" class="input" rows="16">' + E(unloadText(a)) + '</textarea></div>' +
-        '<button class="btn red" type="button" id="eGo">📲 Share on WhatsApp</button>');
-      $('eGo').onclick = async () => { const txt = $('eT').value; try { await JNP.call('tripEscalate', { trucks: a.filter(r => r.hrs > 12).map(r => r.no), stage: 'UNLOADING', text: txt }); } catch (e) { } JNP.whatsapp(txt); close(); load(); };
+    if (k === 'UNLOAD_ALL') { cg = cg || (cargoF === 'All' ? 'BULK' : cargoF); a = unloadRows(cg).slice().sort((x, y) => (y.hrs || 0) - (x.hrs || 0)); k = 'UNLOADING'; if (!a.length) return;
+      // 7 Dec: vehicle-level only — list each stuck vehicle; tapping one opens ITS own company-format message to review (reason) and send.
+      sheet('<h3>📣 ' + CG[cg] + ' unloading · ' + a.length + ' trucks</h3><div class="sub">One message per vehicle (company format). Tap a vehicle to review the reason and send.</div>' +
+        '<div>' + a.map(r => '<button type="button" class="btn light epick" data-no="' + E(r.no) + '" style="display:flex;justify-content:space-between;gap:10px;width:100%;margin:6px 0;text-align:left"><span><b>' + E(r.no) + '</b>' + (r.cap ? ' · ' + Math.round(r.cap) + 'MT' : '') + ' · ' + E(destTxt(r.dest)) + (r.trip && r.trip.Party ? ' · ' + E(String(r.trip.Party).toUpperCase()) : '') + '</span><span>' + Math.floor(r.hrs) + 'h ›</span></button>').join('') + '</div>');
+      $('sheet').querySelectorAll('.epick').forEach(b => b.onclick = () => { const r = a.find(x => x.no === b.dataset.no); if (r) escSheet(r); });
       return; }
     if (!a.length) return;
     sheet('<h3>📣 Escalate ' + a.length + ' trucks · ' + E(S(k).short) + '</h3><div class="sub">' + mtOf(a) + ' MT waiting over ' + escH() + ' h</div>' +
