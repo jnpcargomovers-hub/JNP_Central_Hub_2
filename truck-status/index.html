@@ -289,27 +289,42 @@
   const fmtDT = d => { if (!d) return '—'; let h = d.getHours(), ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return p2(d.getDate()) + '-' + p2(d.getMonth() + 1) + '-' + d.getFullYear() + ', ' + h + ':' + p2(d.getMinutes()) + ' ' + ap; };
   const ordDay = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
   const tatTxt = hrs => { let hh = Math.floor(hrs), mm = Math.round((hrs - hh) * 60); if (mm === 60) { hh++; mm = 0; } return ((hh ? hh + ' hour' + (hh !== 1 ? 's' : '') : '') + (hh && mm ? ' ' : '') + (mm ? mm + ' minute' + (mm !== 1 ? 's' : '') : '')) || '0 minutes'; };
-  function unloadVehicleText(r) {
+  // 22 Dec: tightened for impact — BOLD only the vehicle number, destination and party; blank line between blocks for spacing;
+  //   customer type (Non-Trade / Key Customer) after the party; hold reason written per escalation (never auto); no closing paragraph.
+  function unloadVehicleText(r, custType, reason) {
     const t = r.trip || {}, nowD = pDate(DATA && DATA.now) || new Date(), reD = pDate(t.Reached_At) || pDate(r.since);
     const hrs = !isNaN(r.hrs) ? r.hrs : (reD ? Math.max(0, (nowD - reD) / 36e5) : 0);
     const mt = r.cap ? Math.round(r.cap) + ' MT' : (Number(t.Qty_MT) ? Number(t.Qty_MT) + ' MT' : '—');
-    const dest = destTxt(r.dest).toUpperCase(), partyUp = (String(t.Party || '').trim().toUpperCase()) || dest;
-    // title-case for the sentence, but keep short all-caps words (STO, GGBS…) as acronyms
-    const niceParty = (String(t.Party || '').trim().split(/\s+/).filter(Boolean).map(w => (w.length <= 3 && w === w.toUpperCase()) ? w : tc(w)).join(' ')) || tc(destTxt(r.dest));
-    return '*JNP CARGO MOVERS PVT. LTD.*\n\n' +
-      '*⚠️ UNLOADING ISSUE*\n\n' +
-      '*VEHICLE - ' + r.no + ' - ' + mt + '*\n' +
-      '*REACHED DATE - ' + fmtDT(reD) + '*\n' +
-      '*❗DAY - ' + ordDay(Math.floor(hrs / 24) + 1) + ' DAY | UNLOADING TAT SO FAR - ' + tatTxt(hrs) + ' (as of ' + fmtDT(nowD) + ')*\n\n' +
-      '*DESTINATION - ' + dest + '*\n' +
-      '*PARTY - ' + partyUp + '*\n\n' +
-      '*HOLD REASON - The receiving party has not unloaded the vehicle yet.*\n\n' +
-      '*Sir / Ma\'am, our vehicle is still awaiting unloading at ' + niceParty + '. Kindly prioritise unloading and confirm when the vehicle can be released for its next trip.*';
+    const dest = destTxt(r.dest).toUpperCase(), party = (String(t.Party || '').trim().toUpperCase()) || dest;
+    return 'JNP CARGO MOVERS PVT. LTD.\n\n' +
+      '⚠️ UNLOADING ISSUE\n\n' +
+      'VEHICLE - *' + r.no + '* - ' + mt + '\n\n' +
+      'REACHED DATE - ' + fmtDT(reD) + '\n\n' +
+      '❗ DAY - ' + ordDay(Math.floor(hrs / 24) + 1) + ' DAY  |  UNLOADING TAT SO FAR - ' + tatTxt(hrs) + '  (as of ' + fmtDT(nowD) + ')\n\n' +
+      'DESTINATION - *' + dest + '*\n\n' +
+      'PARTY - *' + party + '*' + (custType ? '  |  ' + custType : '') + '\n\n' +
+      'HOLD REASON - ' + (reason || '');
   }
   function escSheet(r) {
     const t = r.trip || {};
-    sheet('<h3>📣 Escalate · ' + E(r.no.slice(-4)) + '</h3><div class="sub">' + E(S(r.st).en) + ' for ' + Math.floor(r.hrs) + ' h' + (Number(t.Escalations) ? ' · escalated ' + t.Escalations + '× before' : '') + '</div>' +
-      '<div class="field"><label>Message — edit the HOLD REASON to the real one before sending</label><textarea id="eT" class="input" rows="14">' + E(S(r.st).esc === 'unload' ? unloadVehicleText(r) : escText(r)) + '</textarea></div>' +
+    const head = '<h3>📣 Escalate · ' + E(r.no.slice(-4)) + '</h3><div class="sub">' + E(S(r.st).en) + ' for ' + Math.floor(r.hrs) + ' h' + (Number(t.Escalations) ? ' · escalated ' + t.Escalations + '× before' : '') + '</div>';
+    if (S(r.st).esc === 'unload') {
+      // unloading: pick customer type + write the real hold reason; the message is built from them (Share stays locked until both are given)
+      let custType = '', reason = '';
+      sheet(head +
+        '<div class="field"><label class="req">Customer type · ग्राहक</label><div class="btnrow" id="eCust"><button type="button" class="mini" data-c="Non-Trade">Non-Trade</button><button type="button" class="mini" data-c="Key Customer">Key Customer</button></div></div>' +
+        '<div class="field"><label class="req">Hold reason — the real reason for THIS vehicle</label><input id="eReason" class="input" placeholder="e.g. party declined to unload today / no labour / token awaited"></div>' +
+        '<div class="field"><label>Preview</label><textarea id="eT" class="input" rows="12" readonly></textarea></div>' +
+        '<button class="btn red" type="button" id="eGo" disabled>📲 Share on WhatsApp</button>');
+      const refresh = () => { $('eT').value = unloadVehicleText(r, custType, reason); $('eGo').disabled = !(custType && reason); };
+      $('eCust').querySelectorAll('button').forEach(b => b.onclick = () => { custType = b.dataset.c; $('eCust').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b)); refresh(); });
+      $('eReason').oninput = () => { reason = $('eReason').value.trim(); refresh(); };
+      refresh();
+      $('eGo').onclick = async () => { if (!custType || !reason) return; const txt = unloadVehicleText(r, custType, reason); try { await JNP.call('tripEscalate', { trucks: [r.no], stage: r.st, text: txt }); } catch (e) { } JNP.whatsapp(txt); close(); load(); };
+      return;
+    }
+    sheet(head +
+      '<div class="field"><label>Message (you can change it)</label><textarea id="eT" class="input" rows="11">' + E(escText(r)) + '</textarea></div>' +
       '<button class="btn red" type="button" id="eGo">📲 Share on WhatsApp</button>');
     $('eGo').onclick = async () => { const txt = $('eT').value; try { await JNP.call('tripEscalate', { trucks: [r.no], stage: r.st, text: txt }); } catch (e) { } JNP.whatsapp(txt); close(); load(); };
   }
